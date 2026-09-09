@@ -41,6 +41,33 @@ except ImportError:
     _LOGGER.debug("Automation condition platform not available in this Home Assistant version")
 
 
+def _unsupported_calendar_error(
+    calendar_entity, calendar_id: str, action: str
+) -> HomeAssistantError:
+    """Build an error naming the calendar and the operations it does support.
+
+    Most calendar integrations implement only part of CalendarEntityFeature
+    (only local_calendar supports updates), so a bare "not supported" tells the
+    user nothing about where to go next.
+    """
+    features = calendar_entity.supported_features or 0
+    supported = [
+        label
+        for label, feature in (
+            ("create", CalendarEntityFeature.CREATE_EVENT),
+            ("delete", CalendarEntityFeature.DELETE_EVENT),
+            ("update", CalendarEntityFeature.UPDATE_EVENT),
+        )
+        if features & feature
+    ]
+    platform = getattr(getattr(calendar_entity, "platform", None), "platform_name", None)
+    origin = f" ({platform})" if platform else ""
+    return HomeAssistantError(
+        f"Calendar {calendar_id}{origin} does not support {action} events; "
+        f"it supports: {', '.join(supported) if supported else 'none'}"
+    )
+
+
 def _load_json_file(filename: str) -> dict:
     """Load a JSON file from the component directory synchronously."""
     file_path = Path(__file__).parent / filename
@@ -93,7 +120,7 @@ async def async_setup(hass: HomeAssistant, config: dict) -> bool:
             raise HomeAssistantError(f"Calendar entity {calendar_id} not found")
 
         if not calendar_entity.supported_features or not calendar_entity.supported_features & CalendarEntityFeature.DELETE_EVENT:
-            raise HomeAssistantError("Calendar does not support deleting events")
+            raise _unsupported_calendar_error(calendar_entity, calendar_id, "deleting")
 
         try:
             await calendar_entity.async_delete_event(
@@ -130,7 +157,7 @@ async def async_setup(hass: HomeAssistant, config: dict) -> bool:
             raise HomeAssistantError(f"Calendar entity {calendar_id} not found")
 
         if not calendar_entity.supported_features or not calendar_entity.supported_features & CalendarEntityFeature.UPDATE_EVENT:
-            raise HomeAssistantError("Calendar does not support updating events")
+            raise _unsupported_calendar_error(calendar_entity, calendar_id, "updating")
 
         try:
             # The calendar platform has no lookup-by-uid API, so the event has to
@@ -211,7 +238,7 @@ async def async_setup(hass: HomeAssistant, config: dict) -> bool:
             raise HomeAssistantError(f"Calendar entity {calendar_id} not found")
 
         if not calendar_entity.supported_features or not calendar_entity.supported_features & CalendarEntityFeature.DELETE_EVENT:
-            raise HomeAssistantError("Calendar does not support deleting events")
+            raise _unsupported_calendar_error(calendar_entity, calendar_id, "deleting")
 
         try:
             dt_start = dt_util.as_local(datetime.datetime.combine(start_date, datetime.time.min))
