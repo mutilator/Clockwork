@@ -4,10 +4,11 @@ from datetime import timedelta
 from unittest.mock import MagicMock
 
 from homeassistant.const import STATE_OFF, STATE_ON
+from homeassistant.helpers.condition import ConditionConfig
 from homeassistant.util import dt as dt_util
 
 from custom_components.clockwork.condition.last_triggered import LastTriggeredCondition
-from custom_components.clockwork.condition.timespan import async_if_action
+from custom_components.clockwork.condition.timespan import TimespanCondition, async_if_action
 
 
 def _timespan_config(**options):
@@ -173,6 +174,44 @@ async def test_last_triggered_ignores_null_operators():
         hass, entity_id="automation.test", above=60, below=None, equal_to=None
     )
     assert result is True
+
+
+async def _check_via_ha(condition_cls, hass, **options):
+    """Evaluate a condition the way Home Assistant itself does.
+
+    HA 2026.5+ runs async_setup() and then the synchronous async_check(),
+    which calls _async_check() and writes its return value into the trace.
+    Older HA awaits async_get_checker() and calls what it returns. The other
+    tests use our own helpers, which never touch _async_check, so they missed
+    it returning a coroutine instead of a bool.
+    """
+    condition = condition_cls(hass, ConditionConfig(options=options))
+    if hasattr(condition, "async_check"):
+        await condition.async_setup()
+        return condition.async_check(variables=None)
+    checker = await condition.async_get_checker()
+    return checker(variables=None)
+
+
+@pytest.mark.parametrize(
+    ("condition_cls", "hass_factory", "entity_id"),
+    [
+        (TimespanCondition, _hass_with_state, "binary_sensor.test"),
+        (LastTriggeredCondition, _hass_with_last_triggered, "automation.test"),
+    ],
+)
+async def test_condition_returns_bool_through_ha_entry_point(
+    condition_cls, hass_factory, entity_id
+):
+    """HA's entry point must get a real bool back, never a coroutine.
+
+    A coroutine is truthy, so the False case is the one that catches it:
+    the condition used to pass in every automation regardless of timing.
+    """
+    hass = hass_factory(120)
+
+    assert await _check_via_ha(condition_cls, hass, entity_id=entity_id, above=60) is True
+    assert await _check_via_ha(condition_cls, hass, entity_id=entity_id, above=200) is False
 
 
 if __name__ == "__main__":

@@ -1,9 +1,11 @@
 """Tests for Clockwork sensor entities."""
 import pytest
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from unittest.mock import AsyncMock, MagicMock, patch
 
 from homeassistant.components.sensor import SensorDeviceClass
+from homeassistant.components.sensor.const import DEVICE_CLASS_UNITS
+from homeassistant.const import UnitOfTime
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import entity_registry as er
 from homeassistant.util import dt as dt_util
@@ -402,21 +404,41 @@ class TestSensorStateProperty:
         sensor = ClockworkTimespanSensor(config, mock_hass, entry)
         assert sensor.state is None
 
+    # The sensors expose native_value and let HA's SensorEntity.state render it.
+    # Reading .state therefore runs HA's own validation (numeric duration,
+    # timezone-aware timestamp, real date), which the old `state` overrides
+    # bypassed entirely.
+
     def test_timespan_state_when_set(self, mock_hass):
-        """Test timespan sensor state when set."""
+        """Seconds pass through HA as a numeric duration."""
         config = {"name": "Test", "entity_id": "binary_sensor.test"}
         entry = MagicMock()
         sensor = ClockworkTimespanSensor(config, mock_hass, entry)
-        sensor._state = "1:30:00"
-        assert sensor.state == "1:30:00"
+        sensor._state = 5400
+        assert sensor.native_value == 5400
+        assert sensor.state == 5400
 
     def test_datetime_offset_state_when_set(self, mock_hass):
-        """Test datetime offset sensor state when set."""
+        """HA renders the aware datetime as a UTC ISO timestamp."""
         config = {"name": "Test", "datetime_entity": "input_datetime.test"}
         entry = MagicMock()
         sensor = ClockworkDatetimeOffsetSensor(config, mock_hass, entry)
-        sensor._state = "2024-01-15 14:30:00"
-        assert sensor.state == "2024-01-15 14:30:00"
+        sensor._state = datetime(2024, 1, 15, 14, 30, tzinfo=timezone(timedelta(hours=-5)))
+        assert sensor.state == "2024-01-15T19:30:00+00:00"
+
+    def test_datetime_offset_from_naive_input_is_timezone_aware(self, mock_hass):
+        """input_datetime states parse naive; HA rejects a naive TIMESTAMP value."""
+        mock_hass.states.get.return_value = MagicMock(state="2024-01-15 14:30:00")
+        config = {"name": "Test", "datetime_entity": "input_datetime.test", "offset": "1 day"}
+        sensor = ClockworkDatetimeOffsetSensor(config, mock_hass, MagicMock())
+        sensor.async_write_ha_state = MagicMock()
+
+        sensor._update_state()
+
+        value = sensor.native_value
+        assert value is not None and value.tzinfo is not None
+        assert value.replace(tzinfo=None) == datetime(2024, 1, 16, 14, 30)
+        sensor.state  # HA's validation must accept it (raises on naive datetimes)
 
     def test_date_range_state_when_set(self, mock_hass):
         """Test date range sensor state when set."""
@@ -500,28 +522,37 @@ class TestSensorIcon:
 
 
 class TestSensorUnitMeasurement:
-    """Test unit_of_measurement property for sensors."""
+    """Duration sensors use HA's UnitOfTime symbols.
+
+    The old "seconds"/"hours"/"days" strings are not valid units for the
+    DURATION device class; HA only stayed quiet because `state` was overridden.
+    """
+
+    def _assert_valid_duration_unit(self, sensor, expected):
+        assert sensor.native_unit_of_measurement == expected
+        assert sensor.unit_of_measurement == expected
+        assert expected in DEVICE_CLASS_UNITS[SensorDeviceClass.DURATION]
 
     def test_timespan_unit_is_seconds(self, mock_hass):
         """Test timespan sensor unit."""
         config = {"name": "Test", "entity_id": "binary_sensor.test"}
         entry = MagicMock()
         sensor = ClockworkTimespanSensor(config, mock_hass, entry)
-        assert sensor.unit_of_measurement == "seconds"
+        self._assert_valid_duration_unit(sensor, UnitOfTime.SECONDS)
 
     def test_date_range_unit_is_hours(self, mock_hass):
         """Test date range sensor unit."""
         config = {"name": "Test", "start_datetime_entity": "input_datetime.start", "end_datetime_entity": "input_datetime.end"}
         entry = MagicMock()
         sensor = ClockworkDateRangeSensor(config, mock_hass, entry)
-        assert sensor.unit_of_measurement == "hours"
+        self._assert_valid_duration_unit(sensor, UnitOfTime.HOURS)
 
     def test_holiday_unit_is_days(self, mock_hass):
         """Test holiday sensor unit."""
         config = {"name": "Test", "holiday": "christmas", "offset": 0}
         entry = MagicMock()
         sensor = ClockworkHolidaySensor(config, mock_hass, [], entry)
-        assert sensor.unit_of_measurement == "days"
+        self._assert_valid_duration_unit(sensor, UnitOfTime.DAYS)
 
 
 class TestSensorExtraAttributes:

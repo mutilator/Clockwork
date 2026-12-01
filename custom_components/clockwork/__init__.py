@@ -6,6 +6,7 @@ from pathlib import Path
 
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant, ServiceCall, SupportsResponse
+from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers import entity_registry as er
 from homeassistant.components.calendar.const import DOMAIN as CALENDAR_DOMAIN, CalendarEntityFeature
@@ -17,6 +18,10 @@ from .diagnostics import async_get_config_entry_diagnostics
 from .utils import scan_automations_for_time_usage
 
 _LOGGER = logging.getLogger(__name__)
+
+# Configured only through the UI. Declaring this tells HA (and hassfest) there
+# is no YAML surface, so a stray `clockwork:` block is reported, not ignored.
+CONFIG_SCHEMA = cv.config_entry_only_config_schema(DOMAIN)
 
 # Service constants for calendar operations
 SERVICE_DELETE_EVENT = "delete_event"

@@ -5,6 +5,7 @@ from typing import Any, Dict, Optional, List
 
 from homeassistant.components.sensor import SensorEntity, SensorDeviceClass
 from homeassistant.config_entries import ConfigEntry
+from homeassistant.const import UnitOfTime
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
@@ -75,6 +76,8 @@ async def async_setup_entry(
 class ClockworkTimespanSensor(SensorEntity):
     """Sensor for timespan calculations."""
 
+    _attr_native_unit_of_measurement = UnitOfTime.SECONDS
+
     def __init__(self, config: Dict[str, Any], hass: HomeAssistant, config_entry: ConfigEntry) -> None:
         """Initialize the sensor."""
         self._config = config
@@ -123,14 +126,9 @@ class ClockworkTimespanSensor(SensorEntity):
         )
 
     @property
-    def state(self) -> Optional[str]:
-        """Return the state of the sensor."""
-        return str(self._state) if self._state is not None else None
-
-    @property
-    def unit_of_measurement(self) -> str:
-        """Return the unit of measurement."""
-        return "seconds"
+    def native_value(self) -> Optional[int]:
+        """Return the seconds since the entity entered the tracked state."""
+        return self._state
 
     @property
     def device_class(self) -> str:
@@ -239,6 +237,8 @@ class ClockworkTimespanSensor(SensorEntity):
 class ClockworkDateRangeSensor(SensorEntity):
     """Sensor for date range duration."""
 
+    _attr_native_unit_of_measurement = UnitOfTime.HOURS
+
     def __init__(self, config: Dict[str, Any], hass: HomeAssistant, config_entry: ConfigEntry) -> None:
         """Initialize the sensor."""
         self._config = config
@@ -270,14 +270,9 @@ class ClockworkDateRangeSensor(SensorEntity):
         )
 
     @property
-    def state(self) -> Optional[int]:
-        """Return the state of the sensor."""
+    def native_value(self) -> Optional[int]:
+        """Return the length of the range in whole hours."""
         return self._state
-
-    @property
-    def unit_of_measurement(self) -> str:
-        """Return the unit of measurement."""
-        return "hours"
 
     @property
     def device_class(self) -> str:
@@ -371,6 +366,8 @@ class ClockworkDateRangeSensor(SensorEntity):
 class ClockworkHolidaySensor(SensorEntity):
     """Sensor for holiday calculations."""
 
+    _attr_native_unit_of_measurement = UnitOfTime.DAYS
+
     def __init__(self, config: Dict[str, Any], hass: HomeAssistant, custom_holidays: Optional[list] = None, config_entry: Optional[ConfigEntry] = None) -> None:
         """Initialize the sensor."""
         self._config = config
@@ -407,14 +404,9 @@ class ClockworkHolidaySensor(SensorEntity):
         return None
 
     @property
-    def state(self) -> Optional[int]:
-        """Return the state of the sensor."""
+    def native_value(self) -> Optional[int]:
+        """Return the days until the holiday (plus any offset)."""
         return self._state
-
-    @property
-    def unit_of_measurement(self) -> str:
-        """Return the unit of measurement."""
-        return "days"
 
     @property
     def device_class(self) -> str:
@@ -518,8 +510,8 @@ class ClockworkDatetimeOffsetSensor(SensorEntity):
         return "mdi:calendar-clock"
 
     @property
-    def state(self) -> Optional[str]:
-        """Return the state of the sensor."""
+    def native_value(self) -> Optional[datetime]:
+        """Return the offset datetime (timezone-aware; HA requires it)."""
         return self._state
 
     @property
@@ -567,7 +559,14 @@ class ClockworkDatetimeOffsetSensor(SensorEntity):
                 if base_datetime:
                     result_datetime = apply_offset_to_datetime(base_datetime, self._offset_str)
                     if result_datetime:
-                        self._state = result_datetime.isoformat()
+                        # input_datetime and date-only states parse naive. HA
+                        # rejects a naive timestamp, so read it as local time --
+                        # the same assumption the between/outside sensors make.
+                        if result_datetime.tzinfo is None:
+                            result_datetime = result_datetime.replace(
+                                tzinfo=dt_util.get_default_time_zone()
+                            )
+                        self._state = result_datetime
                     else:
                         _LOGGER.warning(f"Failed to apply offset '{self._offset_str}' to datetime")
                         self._state = None
@@ -627,8 +626,8 @@ class ClockworkHolidayDateSensor(SensorEntity):
         )
 
     @property
-    def state(self) -> Optional[str]:
-        """Return the state of the sensor (ISO date format)."""
+    def native_value(self) -> Optional[date]:
+        """Return the holiday's date this year (HA renders it as YYYY-MM-DD)."""
         return self._state
 
     @property
@@ -679,8 +678,8 @@ class ClockworkHolidayDateSensor(SensorEntity):
             )
 
             if holiday_date:
-                # Return ISO date format (YYYY-MM-DD)
-                self._state = holiday_date.isoformat()
+                # A date object, not a string: HA's DATE device class requires it
+                self._state = holiday_date
             else:
                 _LOGGER.warning(f"Could not calculate date for holiday '{self._holiday_key}'")
                 self._state = None
@@ -731,8 +730,8 @@ class ClockworkAttributeSensor(SensorEntity):
         )
 
     @property
-    def state(self) -> Optional[Any]:
-        """Return the state of the sensor."""
+    def native_value(self) -> Optional[Any]:
+        """Return the monitored attribute's value."""
         return self._state
 
     @property

@@ -1,4 +1,5 @@
 """Clockwork timespan automation condition."""
+from collections.abc import Callable
 import logging
 
 import voluptuous as vol
@@ -44,9 +45,11 @@ class TimespanCondition(Condition):
 
     def __init__(self, hass: HomeAssistant, config: ConfigType) -> None:
         """Initialize the condition."""
+        super().__init__(hass, config)
         self._hass = hass
         self.config = config
         _LOGGER.debug(f"[TIMESPAN] __init__ called with config: {config}")
+        self._checker = self._build_checker()
 
     @classmethod
     async def async_validate_config(
@@ -72,12 +75,26 @@ class TimespanCondition(Condition):
         return validated
 
     async def async_get_checker(self) -> ConditionChecker:
-        """Return the checker function for this condition.
-        
-        Home Assistant calls this and expects to get a callable that takes **kwargs.
-        The checker should accept 'variables' as a kwarg.
+        """Return the checker function (entry point for HA before 2026.5)."""
+        return self._checker
+
+    def _async_check(self, **kwargs) -> bool:
+        """Evaluate the condition (entry point for HA 2026.5+).
+
+        Despite the name this must be a plain synchronous method: HA calls it
+        without awaiting and writes the return value straight into the trace.
+        Declaring it ``async def`` hands HA an un-awaited coroutine, which the
+        trace can't serialise and which is always truthy, so the condition
+        silently passed in every automation.
         """
-        _LOGGER.debug(f"[TIMESPAN] async_get_checker called, creating checker function")
+        return self._checker(**kwargs)
+
+    def _build_checker(self) -> Callable[..., bool]:
+        """Build the synchronous check function for this condition.
+
+        The checker accepts 'variables' as a kwarg.
+        """
+        _LOGGER.debug(f"[TIMESPAN] building checker function")
         _LOGGER.debug(f"[TIMESPAN] self.config type: {type(self.config)}, value: {self.config}")
         
         # Extract options from ConditionConfig object
@@ -176,11 +193,6 @@ class TimespanCondition(Condition):
                 return False
         
         return checker
-
-    async def _async_check(self, **kwargs) -> bool:
-        """Compatibility check entry point for newer Home Assistant versions."""
-        checker = await self.async_get_checker()
-        return checker(**kwargs)
 
 
 

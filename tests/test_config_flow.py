@@ -10,7 +10,7 @@ from custom_components.clockwork.config_flow import (
     ClockworkOptionsFlowHandler,
     _generate_holiday_key,
 )
-from custom_components.clockwork.const import CONF_CALCULATIONS, DOMAIN
+from custom_components.clockwork.const import CONF_AUTO_CREATE_HOLIDAYS, CONF_CALCULATIONS, DOMAIN
 
 
 class TestGenerateHolidayKey:
@@ -332,7 +332,9 @@ class TestClockworkOptionsFlowCustomHolidays:
         result = await options_flow.async_step_delete_custom_holiday_confirm({"confirm": True})
         
         options_flow.hass.config_entries.async_update_entry.assert_called_once()
-        options_flow.hass.config_entries.async_reload.assert_called_once()
+        # The options update listener reloads the entry; a second explicit
+        # reload from the flow would set the entry up twice.
+        options_flow.hass.config_entries.async_reload.assert_not_called()
         assert result["type"] == "abort"
         assert result["reason"] == "holiday_deleted"
 
@@ -1109,6 +1111,66 @@ class TestCustomHolidayRename:
         registry.async_remove.assert_not_called()
         saved = options_flow.hass.config_entries.async_update_entry.call_args
         assert saved.kwargs["options"]["custom_holidays"][0]["key"] == "pay_day"
+
+
+class TestOptionsSavesReloadOnce:
+    """Saving options leaves the reload to the entry's update listener.
+
+    The flow used to call async_reload itself right after async_update_entry,
+    and the update listener registered in async_setup_entry reloaded again,
+    so every save set the integration up twice.
+    """
+
+    @pytest.fixture
+    def options_flow(self):
+        entry = MagicMock(spec=config_entries.ConfigEntry)
+        entry.entry_id = "test_entry"
+        entry.options = {
+            CONF_CALCULATIONS: [{"type": "month", "name": "Winter", "months": "12,1,2"}],
+            "custom_holidays": [],
+        }
+        entry.data = {}
+
+        flow = ClockworkOptionsFlowHandler()
+        type(flow).config_entry = entry
+        flow.hass = MagicMock()
+        flow.hass.config_entries.async_reload = AsyncMock()
+        return flow
+
+    def _saved_options(self, flow):
+        flow.hass.config_entries.async_update_entry.assert_called_once()
+        flow.hass.config_entries.async_reload.assert_not_called()
+        return flow.hass.config_entries.async_update_entry.call_args.kwargs["options"]
+
+    @pytest.mark.asyncio
+    async def test_save_calculation(self, options_flow):
+        original = options_flow.config_entry.options[CONF_CALCULATIONS]
+
+        result = await options_flow._save_calculation("month", {"name": "Summer", "months": "6,7,8"})
+
+        saved = self._saved_options(options_flow)[CONF_CALCULATIONS]
+        # HA only fires update listeners when the options compare different, so
+        # the saved list must be a new object, not the original mutated in place.
+        assert saved is not original
+        assert [c["name"] for c in saved] == ["Winter", "Summer"]
+        assert len(original) == 1
+        assert result["reason"] == "calculation_added"
+
+    @pytest.mark.asyncio
+    async def test_update_calculation(self, options_flow):
+        result = await options_flow._update_calculation(0, "month", {"name": "Winter", "months": "12"})
+
+        saved = self._saved_options(options_flow)[CONF_CALCULATIONS]
+        assert saved[0]["months"] == "12"
+        assert options_flow.config_entry.options[CONF_CALCULATIONS][0]["months"] == "12,1,2"
+        assert result["reason"] == "calculation_updated"
+
+    @pytest.mark.asyncio
+    async def test_settings(self, options_flow):
+        result = await options_flow.async_step_settings({CONF_AUTO_CREATE_HOLIDAYS: False})
+
+        assert self._saved_options(options_flow)[CONF_AUTO_CREATE_HOLIDAYS] is False
+        assert result["reason"] == "settings_updated"
 
 
 class TestScanAutomationsOffLoop:

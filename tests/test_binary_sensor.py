@@ -1,4 +1,5 @@
 """Tests for Clockwork binary sensor entities."""
+import logging
 import pytest
 from datetime import datetime, timedelta, timezone
 from unittest.mock import MagicMock, patch, AsyncMock
@@ -651,6 +652,26 @@ class TestOffsetSensorScheduling:
         mock_point.assert_called_once()
         assert mock_point.call_args[0][2] == triggered_at + timedelta(seconds=10)
         assert sensor.is_on is True
+
+    def test_missing_pulse_duration_falls_back_to_offset_quietly(self, mock_hass, caplog):
+        """Latch/duration sensors have no pulse_duration and must not log about it.
+
+        The old fallback ran str(offset_seconds) -- e.g. "30" -- through
+        parse_offset, which wants "value unit", so it parsed as 0 and warned on
+        every setup and reload.
+        """
+        caplog.set_level(logging.WARNING, logger="custom_components.clockwork")
+        for overrides in ({}, {"pulse_duration": ""}, {"offset_mode": "duration"}):
+            sensor = self._sensor(mock_hass, **overrides)
+            assert sensor._pulse_duration_seconds == 30
+        assert "Invalid offset format" not in caplog.text
+
+    def test_missing_offset_is_zero_without_warning(self, mock_hass, caplog):
+        caplog.set_level(logging.WARNING, logger="custom_components.clockwork")
+        config = {"name": "Test", "entity_id": "binary_sensor.test", "offset_mode": "latch"}
+        sensor = ClockworkOffsetBinarySensor(config, mock_hass, MagicMock())
+        assert sensor._offset_seconds == 0
+        assert "Invalid offset format" not in caplog.text
 
     def test_rescheduling_cancels_previous_timer(self, mock_hass):
         """Re-arming releases the old one-shot timer instead of leaking it."""

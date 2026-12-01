@@ -313,8 +313,6 @@ class ClockworkOptionsFlowHandler(config_entries.OptionsFlow):
                     CONF_AUTO_CREATE_HOLIDAYS: user_input.get(CONF_AUTO_CREATE_HOLIDAYS, True),
                 }
             )
-            # Reload the entry to apply changes
-            await self.hass.config_entries.async_reload(self.config_entry.entry_id)
             return self.async_abort(reason="settings_updated")
 
         # Get current settings with defaults
@@ -1428,8 +1426,6 @@ class ClockworkOptionsFlowHandler(config_entries.OptionsFlow):
                 }
             )
             
-            # Reload the integration immediately
-            await self.hass.config_entries.async_reload(self.config_entry.entry_id)
             
             # Return success message
             return self.async_abort(reason="holiday_deleted")
@@ -1996,8 +1992,11 @@ class ClockworkOptionsFlowHandler(config_entries.OptionsFlow):
         calculations.append(calculation)
         
         _LOGGER.debug(f"Saving calculation: {calculation}")
-        
-        # Update config entry options
+
+        # Update config entry options. The options update listener registered in
+        # async_setup_entry reloads the entry, so don't also call async_reload
+        # here (that reloaded twice). HA only fires the listener when the new
+        # options differ, which is why every caller copies lists before mutating.
         self.hass.config_entries.async_update_entry(
             self.config_entry,
             options={
@@ -2006,8 +2005,6 @@ class ClockworkOptionsFlowHandler(config_entries.OptionsFlow):
             }
         )
         
-        # Reload the integration immediately to set up the new entity
-        await self.hass.config_entries.async_reload(self.config_entry.entry_id)
         
         # Return success message
         return self.async_abort(reason="calculation_added")
@@ -2042,8 +2039,6 @@ class ClockworkOptionsFlowHandler(config_entries.OptionsFlow):
                 }
             )
             
-            # Reload the integration immediately to update the entity
-            await self.hass.config_entries.async_reload(self.config_entry.entry_id)
         
         # Return success message
         return self.async_abort(reason="calculation_updated")
@@ -2122,8 +2117,6 @@ class ClockworkOptionsFlowHandler(config_entries.OptionsFlow):
                 }
             )
             
-            # Reload the integration immediately
-            await self.hass.config_entries.async_reload(self.config_entry.entry_id)
         
         # Return success message
         return self.async_abort(reason="holiday_updated")
@@ -2174,8 +2167,6 @@ class ClockworkOptionsFlowHandler(config_entries.OptionsFlow):
             }
         )
         
-        # Reload the integration immediately
-        await self.hass.config_entries.async_reload(self.config_entry.entry_id)
         
         # Return success message
         return self.async_abort(reason="holiday_added")
@@ -2262,8 +2253,6 @@ class ClockworkOptionsFlowHandler(config_entries.OptionsFlow):
                 }
             )
             
-            # Reload the integration immediately
-            await self.hass.config_entries.async_reload(self.config_entry.entry_id)
             
             # Return success message
             return self.async_abort(reason="calculation_deleted")

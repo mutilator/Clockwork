@@ -66,8 +66,15 @@ class ClockworkOffsetBinarySensor(BinarySensorEntity, RestoreEntity):
         self._config_entry = config_entry
         self._is_on = False
         self._trigger_time = None
-        self._offset_seconds = parse_offset(config.get("offset", "0"))
-        self._pulse_duration_seconds = parse_offset(config.get("pulse_duration", str(self._offset_seconds)))
+        self._offset_seconds = parse_offset(config.get("offset", ""))
+        # pulse_duration is only collected in pulse mode; elsewhere fall back to
+        # the offset itself. Don't route the fallback through parse_offset: a bare
+        # number of seconds isn't "value unit", so it parsed as 0 and logged an
+        # "Invalid offset format" warning for every latch/duration sensor.
+        pulse_duration = config.get("pulse_duration")
+        self._pulse_duration_seconds = (
+            parse_offset(pulse_duration) if pulse_duration else self._offset_seconds
+        )
         self._entity_id = config.get("entity_id")
         self._mode = config.get("offset_mode", "latch")  # pulse, duration, or latch
         self._trigger_on = config.get("trigger_on", "on")  # on or off (for duration mode)
